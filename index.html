@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <title>NascarShot26_beta</title>
+  <style>
+    body {
+      margin: 0;
+      background: #333333;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      margin: auto;
+      background: #464646;
+    }
+  </style>
+</head>
+<body>
+
+<canvas id="gameCanvas" width="400" height="670"></canvas>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// ================= LOAD IMAGE =================
+const carImage = new Image();
+carImage.src = "napa9_a.png";
+
+// ================= AUDIO =================
+const bgMusic = new Audio("diary-of-jane.mp3");
+bgMusic.loop = true;
+bgMusic.volume = 0.5;
+
+let musicStarted = false;
+
+// ================= GAME STATE =================
+let gameOver = false;
+let score = 0;
+
+// ================= WORLD =================
+const worldSpeed = 10;
+
+// ================= PLAYER =================
+const player = {
+  x: canvas.width / 2 - 20,
+  y: canvas.height - 120,
+  width: 70,
+  height: 140,
+  speed: 6
+};
+
+// ================= ROAD =================
+let roadOffset = 0;
+
+// ================= TRAFFIC =================
+const laneCenters = [
+  50 + 300 / 6,        // lane kiri
+  50 + 300 / 2,        // lane tengah
+  50 + (300 * 5) / 6   // lane kanan
+];
+const enemies = [];
+const lanes = [90, 170, 250];
+let spawnTimer = 0;
+
+// ================= INPUT =================
+const keys = {};
+window.addEventListener("keydown", e => keys[e.key] = true);
+window.addEventListener("keyup", e => keys[e.key] = false);
+function startMusic() {
+  if (!musicStarted) {
+    bgMusic.play().catch(() => {});
+    musicStarted = true;
+  }
+}
+
+window.addEventListener("keydown", startMusic);
+window.addEventListener("mousedown", startMusic);
+window.addEventListener("touchstart", startMusic);
+
+// ================= COLLISION =================
+function isColliding(a, b) {
+  return (
+    a.x < b.x + b.width &&
+    a.x + a.width > b.x &&
+    a.y < b.y + b.height &&
+    a.y + a.height > b.y
+  );
+}
+
+// ================= UPDATE =================
+function update() {
+  if (gameOver) return;
+
+  // Steering
+  if (keys["ArrowLeft"] && player.x > 60) player.x -= 4;
+  if (keys["ArrowRight"] && player.x < canvas.width - 100) player.x += 4;
+
+  // Speed control
+  if (keys["ArrowUp"]) player.speed = 9;
+  else if (keys["ArrowDown"]) player.speed = 3;
+  else player.speed = 6;
+
+  // Road movement
+  roadOffset += worldSpeed;
+  if (roadOffset > 40) roadOffset = 0;
+
+  // Spawn opponents (SEARAH)
+  spawnTimer++;
+  if (spawnTimer > 110) {
+    const laneIndex = Math.floor(Math.random() * 3);
+
+    enemies.push({
+      laneIndex,
+      x: laneCenters[laneIndex] - 35,
+      targetX: laneCenters[laneIndex] - 35,
+      y: -150,
+      width: 70,
+      height: 140,
+      speed: Math.random() * 6 + 10,
+      currentSpeed: 30,
+      changingLane: false
+    });
+
+    spawnTimer = 0;
+  }
+
+  // Update traffic
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+
+    let desiredSpeed = e.speed;
+    let needBrake = false;
+
+    // ===== LOOK-AHEAD DISTANCE (DINAMIS) =====
+    const lookAhead = 400 + e.speed * 12;
+
+    // ===== DETEKSI MOBIL DEPAN (BENAR) =====
+    for (const other of enemies) {
+      if (other === e) continue;
+
+      const sameLane = other.laneIndex === e.laneIndex;
+
+      // MOBIL DEPAN = Y LEBIH KECIL
+      const distance = e.y - other.y;
+
+      if (sameLane && distance > 0 && distance < lookAhead) {
+        // Coba menyalip DARI JAUH
+        if (!e.changingLane) {
+          if (e.laneIndex > 0 && isLaneFree(e.laneIndex - 1, e)) {
+            e.laneIndex--;
+            e.targetX = laneCenters[e.laneIndex] - 35;
+            e.changingLane = true;
+            break;
+          } else if (e.laneIndex < 2 && isLaneFree(e.laneIndex + 1, e)) {
+            e.laneIndex++;
+            e.targetX = laneCenters[e.laneIndex] - 35;
+            e.changingLane = true;
+            break;
+          }
+        }
+
+        // Tidak bisa menyalip → REM SEBELUM DEKAT
+        needBrake = true;
+        desiredSpeed = Math.min(desiredSpeed, other.currentSpeed - 1);
+      }
+    }
+
+    // ===== REM HALUS =====
+    if (needBrake) {
+      e.currentSpeed += (desiredSpeed - e.currentSpeed) * 0.04;
+    } else {
+      e.currentSpeed += (e.speed - e.currentSpeed) * 0.02;
+    }
+
+    // ===== GERAK MAJU (SETELAH KEPUTUSAN) =====
+    e.y += worldSpeed + player.speed - e.currentSpeed;
+
+    // ===== PINDAH LANE CEPAT (TERLIHAT MENGHINDAR) =====
+    const dx = e.targetX - e.x;
+    e.x += dx * 0.026;
+
+    if (Math.abs(dx) < 1) {
+      e.changingLane = false;
+    }
+
+    // ===== COLLISION PLAYER =====
+    if (isColliding(player, e)) {
+      gameOver = true;
+    }
+
+    // ===== CLEANUP =====
+    if (e.y > canvas.height + 300) {
+      enemies.splice(i, 1);
+      score++;
+    }
+  }
+}
+
+// ================= DRAW =================
+function drawRoad() {
+  // Road background
+  ctx.fillStyle = "#666";
+  ctx.fillRect(50, 0, 300, canvas.height);
+
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 4;
+  ctx.setLineDash([20, 20]);
+  ctx.lineDashOffset = -roadOffset;
+
+  const roadX = 50;
+  const roadWidth = 300;
+
+  // Garis lane kiri
+  const lane1 = roadX + roadWidth / 3;
+  ctx.beginPath();
+  ctx.moveTo(lane1, 0);
+  ctx.lineTo(lane1, canvas.height);
+  ctx.stroke();
+
+  // Garis lane kanan
+  const lane2 = roadX + (roadWidth * 2) / 3;
+  ctx.beginPath();
+  ctx.moveTo(lane2, 0);
+  ctx.lineTo(lane2, canvas.height);
+  ctx.stroke();
+
+  ctx.setLineDash([]);
+}
+
+function drawCar(obj) {
+  ctx.drawImage(
+    carImage,
+    obj.x,
+    obj.y,
+    obj.width,
+    obj.height
+  );
+}
+
+function drawUI() {
+  ctx.fillStyle = "#fff";
+  ctx.font = "16px Arial";
+  ctx.fillText("Score: " + score, 10, 20);
+
+  if (gameOver) {
+    ctx.fillStyle = "rgba(0,0,0,0.7)";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#ff4444";
+    ctx.font = "32px Arial";
+    ctx.fillText("GAME OVER", 95, 280);
+    ctx.font = "16px Arial";
+    ctx.fillText("Refresh untuk bermain lagi", 90, 320);
+  }
+}
+
+// ================= GAME LOOP =================
+function gameLoop() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  update();
+  drawRoad();
+
+  // Player
+  drawCar(player);
+
+  // Traffic
+  enemies.forEach(drawCar);
+
+  drawUI();
+  requestAnimationFrame(gameLoop);
+}
+
+// Start after image loaded
+carImage.onload = () => {
+  gameLoop();
+};
+
+function isLaneFree(lane, currentEnemy) {
+  for (const e of enemies) {
+    if (e === currentEnemy) continue;
+    if (e.laneIndex === lane) {
+      if (Math.abs(e.y - currentEnemy.y) < 400) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+</script>
+
+</body>
+</html>
